@@ -184,4 +184,53 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
   /* Käglan är större än scenen – klipp bort det som sticker ut,
      annars får sidan scrollbars. */
   .scene { overflow: hidden; }
+
+
+
+/* =====================================================================
+   🟢 Steg 11 – klistra in LÄNGST NER i App.css
+   ===================================================================== */
+
+/* ---- Inloggningen: bara kortet, i mitten ----
+   (Ersätter de två kolumnerna från tidigare. Står längre ner = vinner.) */
+   .scene { grid-template-columns: minmax(0, 1fr); }
+
+   /* ---- Lampläget: lampan i mitten, lite högre upp ----
+      align-content: start = lägg innehållet uppe i stället för i mitten. */
+   .scene.lamp-mode {
+     align-content: start;
+     gap: 0;
+     padding-top: 6vh;
+   }
+   /* Ljuset bakom flyttas till mitten, ovanför (där lampan nu står) */
+   .scene.lamp-mode::before {
+     background: radial-gradient(circle at 50% 30%, #1d5a36, #06100b 70%);
+   }
+   
+   /* ---- Motivationstexten ---- */
+   .motivation {
+     margin: 8px 0 0;
+     min-height: 1.4em;            /* tar plats även när texten är tom */
+     max-width: 16em;
+     text-align: center;
+     font: 400 clamp(26px, 4vw, 40px)/1.25 "DM Serif Display", Georgia, serif;
+     color: #d9ffe6;
+   }
+   /* Varje bokstav: från början "utspridd", suddig och osynlig */
+   .motivation span {
+     display: inline-block;        /* krävs för att transform ska funka på <span> */
+     white-space: pre;             /* annars försvinner mellanslagen */
+     opacity: 0;
+     filter: blur(8px);
+     transform: translate(calc(var(--dx) * 5), calc(var(--dy) * 5)) scale(1.8);
+     transition: opacity .45s, filter .45s, transform .45s cubic-bezier(.2, .8, .2, 1);
+   }
+   /* Byggd bokstav: på plats, skarp, med grönt sken.
+      Samma transition gäller åt andra hållet → baklänges när "in" tas bort. */
+   .motivation span.in {
+     opacity: 1;
+     filter: blur(0);
+     transform: none;
+     text-shadow: 0 0 18px rgba(60, 255, 130, .55);
+   }
    

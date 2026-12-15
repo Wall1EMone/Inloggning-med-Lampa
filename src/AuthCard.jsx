@@ -1,191 +1,165 @@
 // =====================================================================
-// AuthCard.jsx – inloggnings-/registreringskortet
+// App.jsx – toppkomponenten som håller ihop sidan
 //
-// Ett "kontrollerat formulär": varje input-fälts värde ligger i React-state,
-// och React är den enda som bestämmer vad som står i fälten.
-//
-// Inget skickas någonstans än – det här är bara utseende och beteende.
-// I handleSubmit finns en markering där du senare kopplar in riktig
-// inloggning (t.ex. ett fetch-anrop till ditt API).
+// Ansvar:
+//   - äger state "on" (är lampan tänd?)
+//   - spelar ljud när lampan växlar
+//   - skickar "on" vidare till Lamp och till CSS:en via --on
+//   - placerar ljuskäglan från glödlampan mot kortet (eller texten)
+//   - 🟢 NYTT (steg 11): håller koll på vilken FAS sidan är i:
+//       'login' → bara inloggningskortet
+//       'lamp'  → lampan i mitten + motivationstext
 // =====================================================================
  
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import Lamp from './Lampa.jsx';
+import AuthCard from './AuthCard.jsx';
+import Motivation from './Motivation.jsx'; // 🟢 NYTT (steg 11): texten under lampan
+import { useSound } from './useSound.js';
+import './App.css';
+
+// 🟢 NYTT (steg 11) ↓↓↓ ----------------------------------------------
+// Motivationsfraser. En av dem slumpas fram när man loggar in.
+// Ligger UTANFÖR komponenten eftersom listan aldrig ändras.
+const PEPP = [
+  'Koda hårt idag!',
+  'En bugg i taget.',
+  'Du är bättre än igår.',
+  'Små steg blir stora appar.',
+  'Dags att bygga något grymt!',
+];
+
+// Bygger hälsningen, t.ex. "God morgon Mone! Koda hårt idag!"
+// new Date().getHours() = klockans timme just nu (0–23).
+function greeting(name) {
+  const h = new Date().getHours();
+  // "Dubbel ternary": före 10 → God morgon, före 18 → Hej, annars → God kväll
+  const hello = h < 10 ? 'God morgon' : h < 18 ? 'Hej' : 'God kväll';
+  // Math.random() * längden, avrundat nedåt = ett slumpat index i listan
+  const pepp = PEPP[Math.floor(Math.random() * PEPP.length)];
+  return `${hello} ${name}! ${pepp}`;
+}
+// 🟢 NYTT (steg 11) ↑↑↑ ----------------------------------------------
  
-// ---------------------------------------------------------------------
-// Texter för de två lägena. Att lägga dem i ett objekt gör att vi slipper
-// massor av if-satser i JSX:en: TEXT[mode].title ger rätt rubrik.
-// ---------------------------------------------------------------------
-const TEXT = {
-  signup: { title: 'Sign Up', sub: 'Create an account to get started', cta: 'Create Account' },
-  signin: { title: 'Sign In', sub: 'Welcome back, good to see you', cta: 'Sign In' },
-};
+export default function App() {
+  const [on, setOn] = useState(false);
+  const playSwitch = useSound();
+
+  // 🟢 NYTT (steg 11) ↓↓↓ --------------------------------------------
+  // Vilken "sida" som visas: 'login' (kortet) eller 'lamp' (lampan + texten)
+  const [phase, setPhase] = useState('login');
+  // Motivationstexten (bestäms när man loggar in)
+  const [text, setText] = useState('');
+  // Ref till texten, så att ljuskäglan kan peka på den
+  const textRef = useRef(null);
+  // 🟢 NYTT (steg 11) ↑↑↑ --------------------------------------------
  
-// 🟢 NYTT i steg 9: tar emot en ref från App (React 19 låter ref vara en vanlig prop)
-// och fäster den på form-elementet, så att App kan mäta var kortet sitter.
-export default function AuthCard({ ref }) {
-  // ---- State ---------------------------------------------------------
-  const [mode, setMode] = useState('signup');     // vilken flik: 'signup' eller 'signin'
-  const [user, setUser] = useState('');           // vad som står i användarnamn-fältet
-  const [pw, setPw] = useState('');               // vad som står i lösenordsfältet
-  const [showPw, setShowPw] = useState(false);    // visa lösenordet i klartext?
-  const [remember, setRemember] = useState(true); // "Remember me"-rutan
-  const [msg, setMsg] = useState('');             // meddelande under formuläret
+  // Refs till tre DOM-element som vi behöver mäta:
+  const sceneRef = useRef(null); // hela scenen (koordinatsystemet)
+  const bulbRef = useRef(null);  // glödlampan (där ljuset börjar)
+  const cardRef = useRef(null);  // kortet (dit ljuset ska peka)
  
-  // Plocka ut texterna för aktuell flik.
-  const t = TEXT[mode];
+  // Var ljuskäglan ska sitta (x, y i pixlar) och åt vilket håll den pekar (grader).
+  const [beam, setBeam] = useState({ x: 0, y: 0, angle: 90 });
  
-  // ---- Funktioner ----------------------------------------------------
+  // useLayoutEffect körs EFTER att React ritat ut elementen men INNAN
+  // webbläsaren visar dem → vi kan mäta och placera käglan utan "hopp".
+  // 🟢 ÄNDRAT (steg 11): [phase] i slutet betyder: kör igen varje gång fasen
+  // byts – då finns andra element på sidan som måste mätas.
+  useLayoutEffect(() => {
+    function place() {
+      // 🟢 NYTT (steg 11): vart ska käglan peka? På lampsidan mot texten,
+      // annars mot kortet.
+      const target = phase === 'lamp' ? textRef.current : cardRef.current;
+
+      // 🟢 NYTT (steg 11): på inloggningssidan finns ingen glödlampa.
+      // Saknas lampan eller målet → avbryt, det finns inget att mäta.
+      if (!bulbRef.current || !target) return;
+
+      // getBoundingClientRect() = elementets position och storlek på skärmen
+      const s = sceneRef.current.getBoundingClientRect();
+      const b = bulbRef.current.getBoundingClientRect();
+      const c = target.getBoundingClientRect(); // 🟢 ÄNDRAT (steg 11): target
  
-  // Byter flik och rensar eventuellt gammalt meddelande.
-  function switchTab(newMode) {
-    setMode(newMode);
-    setMsg('');
-  }
+      // Mittpunkten på glödlampan
+      const bx = b.left + b.width / 2;
+      const by = b.top + b.height / 2;
  
-  // Körs när formuläret skickas (klick på knappen eller Enter i ett fält).
-  function handleSubmit(e) {
-    // Stoppa webbläsarens standardbeteende (ladda om sidan).
-    e.preventDefault();
+      // Avståndet från glödlampan till målets mitt
+      const dx = c.left + c.width / 2 - bx;
+      const dy = c.top + c.height / 2 - by;
  
-    // Enkel validering: båda fälten måste vara ifyllda.
-    // trim() tar bort mellanslag, så "   " räknas som tomt.
-    if (!user.trim() || !pw) {
-      setMsg('Fill in both fields.');
-      return;
+      // Math.atan2 ger vinkeln till en punkt (i radianer).
+      // atan2(dx, -dy) ger 0 = rakt upp, medsols – samma som CSS conic-gradient.
+      // * 180 / Math.PI gör om radianer till grader.
+      const angle = (Math.atan2(dx, -dy) * 180) / Math.PI;
+ 
+      // Spara position relativt scenen (inte hela fönstret)
+      setBeam({ x: bx - s.left, y: by - s.top, angle });
     }
  
-    // 👉 HÄR kopplar du senare in riktig inloggning/registrering,
-    //    t.ex. await fetch('/api/login', { method: 'POST', ... })
-    setMsg(`Demo: ${mode === 'signup' ? 'account created' : 'signed in'} as ${user}` +
-           (remember ? ' (remembered)' : ''));
+    // ResizeObserver anropar place() direkt OCH varje gång scenen
+    // ändrar storlek (t.ex. när du ändrar fönstrets bredd).
+    const ro = new ResizeObserver(place);
+    ro.observe(sceneRef.current);
+ 
+    // "Cleanup": React kör den här funktionen när App tas bort,
+    // så att vi inte lämnar en observer igång i onödan.
+    return () => ro.disconnect();
+  }, [phase]); // 🟢 ÄNDRAT (steg 11): var [] förut
+ 
+  function toggle() {
+    playSwitch(!on);
+    setOn(!on);
+  }
+
+  // Körs när AuthCard säger att inloggningen är godkänd.
+  // ❌ TA BORT (steg 11): console.log('Inloggad som', name);
+  function handleSuccess(name) {
+    setText(greeting(name)); // 🟢 NYTT (steg 11): bestäm hälsningen
+    setPhase('lamp');        // 🟢 NYTT (steg 11): byt till lampsidan!
   }
  
-  // ---- JSX -----------------------------------------------------------
+  // Käglan är 68° bred, så vi börjar 34° före mittvinkeln
+  const start = beam.angle - 34;
+ 
   return (
-    // noValidate: stäng av webbläsarens egna felbubblor, vi validerar själva.
-    <form ref={ref} className="card" onSubmit={handleSubmit} noValidate>
-      {/* Liten rubrikrad överst */}
-      <div className="top">
-        <span>YOUR SPACE</span>
-        <span aria-hidden="true">✳</span>
-      </div>
+    // 🟢 ÄNDRAT (steg 11): className beror på fasen. På lampsidan får main
+    // även klassen "lamp-mode", som CSS:en använder för att centrera lampan.
+    <main
+      ref={sceneRef}
+      className={phase === 'login' ? 'scene' : 'scene lamp-mode'}
+      style={{ '--on': on ? 1 : 0 }}
+    >
+      {/* Ljuskäglan. Position via CSS-variabler, form via conic-gradient
+          (en "tårtbit" av ljus som börjar i glödlampan). */}
+      <div
+        className="beam"
+        style={{
+          '--bx': beam.x + 'px',
+          '--by': beam.y + 'px',
+          background: `conic-gradient(from ${start}deg at 50% 50%,
+            rgba(60,255,130,.18) 0deg,
+            rgba(60,255,130,.32) 34deg,
+            rgba(60,255,130,.18) 68deg,
+            transparent 72deg)`,
+        }}
+      />
  
-      {/* Rubrik och underrubrik byts beroende på flik */}
-      <h1>{t.title}</h1>
-      <p className="sub">{t.sub}</p>
- 
-      {/* ---- Flikar ----
-          aria-selected talar om för skärmläsare vilken flik som är vald,
-          och CSS:en använder samma attribut för att rita den gröna linjen. */}
-      <div className="tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={mode === 'signin'} onClick={() => switchTab('signin')}>
-          Sign In
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'signup'} onClick={() => switchTab('signup')}>
-          Sign Up
-        </button>
-      </div>
-      {/* type="button" är viktigt: annars räknas knapparna som submit-knappar! */}
- 
-      {/* ---- Användarnamn ----
-          htmlFor (JSX-namnet för "for") kopplar etiketten till fältet med samma id,
-          så att klick på texten flyttar fokus till fältet. */}
-      <label htmlFor="user">Username or Email</label>
-      <div className="field">
-        {/* Person-ikon */}
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6" /></svg>
-        {/* Kontrollerat fält: value kommer från state, onChange uppdaterar state */}
-        <input
-          id="user"
-          autoComplete="username"
-          placeholder="Enter username or email"
-          value={user}
-          onChange={(e) => setUser(e.target.value)}
-        />
-      </div>
- 
-      {/* ---- Lösenord ---- */}
-      <div className="row">
-        <label htmlFor="pw">Password</label>
-        <a href="#" onClick={(e) => { e.preventDefault(); setMsg('Demo: no reset email is sent.'); }}>
-          Forgot?
-        </a>
-      </div>
-      <div className="field">
-        {/* Hänglås-ikon */}
-        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
-        <input
-          id="pw"
-          type={showPw ? 'text' : 'password'}  // byter mellan synligt och prickar
-          autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-          placeholder="Enter password"
-          value={pw}
-          onChange={(e) => setPw(e.target.value)}
-        />
-        {/* Ögat: vänder showPw mellan true och false */}
-        <button
-          type="button"
-          className="eye"
-          aria-label={showPw ? 'Hide password' : 'Show password'}
-          onClick={() => setShowPw(!showPw)}
-        >
-          <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
-        </button>
-      </div>
- 
-      {/* ---- Remember me ----
-          För checkboxar heter värdet "checked" (inte value) och e.target.checked */}
-      <label className="check">
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        Remember me
-      </label>
- 
-      {/* ---- Skicka-knappen (type="submit" triggar handleSubmit) ---- */}
-      <button className="cta" type="submit">
-        {t.cta} <span aria-hidden="true">→</span>
-      </button>
- 
-      {/* ---- Sociala knappar ----
-          SOCIAL-listan längst ner renderas med map(). Varje element i en lista
-          behöver en unik "key" så att React kan hålla isär dem. */}
-      <div className="or">OR CONTINUE WITH</div>
-      <div className="soc">
-        {SOCIAL.map((s) => (
-          <button
-            key={s.name}
-            type="button"
-            aria-label={`Continue with ${s.name}`}
-            onClick={() => setMsg(`Demo: ${s.name} is not connected.`)}
-          >
-            {s.icon}
-          </button>
-        ))}
-      </div>
- 
-      {/* aria-live: skärmläsare läser upp texten när den ändras */}
-      <p className="msg" aria-live="polite">{msg}</p>
-    </form>
+      {/* 🟢 ÄNDRAT (steg 11): villkorlig rendering med &&.
+          Om vänstersidan är false ritas ingenting – så kortet syns
+          BARA på inloggningssidan, och lampan BARA på lampsidan. */}
+      {phase === 'login' && <AuthCard ref={cardRef} onSuccess={handleSuccess} />}
+
+      {phase === 'lamp' && (
+        // <>...</> = "fragment": grupperar två element utan extra <div>
+        <>
+          <Lamp on={on} onToggle={toggle} bulbRef={bulbRef} />
+          {/* 🟢 NYTT (steg 11): texten under lampan */}
+          <Motivation ref={textRef} on={on} text={text} />
+        </>
+      )}
+    </main>
   );
 }
- 
-// ---------------------------------------------------------------------
-// Data för de sociala knapparna. JSX kan lagras i vanliga variabler och
-// objekt – ikonerna är bara värden som renderas med {s.icon} ovan.
-// (Ligger längst ner för att inte skymma komponenten; det funkar eftersom
-// listan bara används när komponenten körs, efter att filen laddats klart.)
-// ---------------------------------------------------------------------
-const SOCIAL = [
-  {
-    name: 'Google',
-    icon: <svg viewBox="0 0 24 24"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5 6.8 2.5 2.6 6.7 2.6 12s4.2 9.5 9.4 9.5c5.4 0 9-3.8 9-9.2 0-.6-.1-1.1-.2-1.6H12z" /></svg>,
-  },
-  {
-    name: 'GitHub',
-    icon: <svg viewBox="0 0 24 24" fill="#eaf3ee"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z" /></svg>,
-  },
-  {
-    name: 'Apple',
-    icon: <svg viewBox="0 0 24 24" fill="#eaf3ee"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.5 1.2 0 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8 0 0-2.5-1-2.5-3.9zM13.9 4.9c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z" /></svg>,
-  },
-];
  
