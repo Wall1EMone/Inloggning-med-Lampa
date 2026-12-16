@@ -4,11 +4,13 @@
 // Props (det App skickar in):
 //   on       – true/false, är lampan tänd?
 //   onToggle – funktion som App ger oss; anropa den för att tända/släcka
-//   bulbRef  – 🟢 NYTT i steg 9: en ref från App som vi fäster på glödlampan,
+//   bulbRef  – en ref från App som vi fäster på glödlampan,
 //              så att App kan mäta var den sitter och rikta ljuskäglan
+//   tilt     – hur många grader lampskärmen är vriden (0 = som från början)
+//   onTilt   – funktion från App; anropas med en ny vinkel när man vrider
 //
-// Komponenten äger INTE om lampan är tänd (det gör App). Den äger bara
-// hur långt snöret är draget just nu.
+// Komponenten äger INTE om lampan är tänd eller hur den är vriden (det gör
+// App). Den äger bara hur långt snöret är draget just nu.
 // =====================================================================
  
 import { useRef, useState } from 'react';
@@ -18,7 +20,28 @@ const REST = 208;   // där snörets nedre ände sitter i vila
 const MAX = 60;     // hur långt man max kan dra snöret nedåt
 const TRIGGER = 28; // så långt måste man dra för att lampan ska växla
  
-export default function Lamp({ on, onToggle, bulbRef }) { // 🟢 NYTT: bulbRef
+// Vridningen av lampskärmen
+const PIVOT_X = 148; // leden där övre armen möter skärmen –
+const PIVOT_Y = 92;  // skärmen vrids runt den punkten
+const MAX_TILT = 30; // max 30° åt varje håll = 60° totalt
+ 
+// Begränsar ett tal till intervallet min–max ("clamp")
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+ 
+// Vrider punkten (x, y) runt punkten (cx, cy) med deg grader.
+// Samma sak som SVG:ns rotate() gör: positiva grader = medurs på skärmen.
+// Används för att räkna ut var snöret sitter när skärmen är vriden.
+function rotatePoint(x, y, cx, cy, deg) {
+  const a = (deg * Math.PI) / 180; // grader → radianer
+  const dx = x - cx;               // punkten relativt vridpunkten
+  const dy = y - cy;
+  return {
+    x: cx + dx * Math.cos(a) - dy * Math.sin(a),
+    y: cy + dx * Math.sin(a) + dy * Math.cos(a),
+  };
+}
+ 
+export default function Lamp({ on, onToggle, bulbRef, tilt, onTilt }) {
   // ---- Refs och state ------------------------------------------------
   // svgRef: pekar på själva svg-elementet i DOM:en så att vi kan mäta det.
   const svgRef = useRef(null);
@@ -32,6 +55,13 @@ export default function Lamp({ on, onToggle, bulbRef }) { // 🟢 NYTT: bulbRef
   // Ligger i state eftersom snöret ska RITAS OM när värdet ändras.
   const [pull, setPull] = useState(0);
  
+  // turn: anteckningar under en pågående vridning av skärmen
+  // (vinkeln till musen när man tryckte ner + hur vriden skärmen var då).
+  // null = ingen vridning pågår.
+  const turn = useRef(null);
+  // turning: true medan man vrider – då visas en "knuten" hand som pekare.
+  const [turning, setTurning] = useState(false);
+ 
   // ---- Hjälpfunktion -------------------------------------------------
   // Räknar om musens y-position (skärmpixlar) till SVG:ns koordinater.
   // SVG:n kan vara skalad på skärmen, men viewBox är alltid 420 enheter hög.
@@ -39,6 +69,51 @@ export default function Lamp({ on, onToggle, bulbRef }) { // 🟢 NYTT: bulbRef
     const r = svgRef.current.getBoundingClientRect();
     return (e.clientY - r.top) * (420 / r.height);
   }
+ 
+  // Samma sak för x. viewBox är 340 enheter bred.
+  function svgX(e) {
+    const r = svgRef.current.getBoundingClientRect();
+    return (e.clientX - r.left) * (340 / r.width);
+  }
+ 
+  // Vinkeln (grader) från vridpunkten (leden) till musen.
+  // Math.atan2(y, x) ger vinkeln till en punkt; * 180 / π gör om till grader.
+  function angleToPointer(e) {
+    return (Math.atan2(svgY(e) - PIVOT_Y, svgX(e) - PIVOT_X) * 180) / Math.PI;
+  }
+ 
+  // ---- Vrida lampskärmen ---------------------------------------------
+ 
+  // 1. Man trycker på skärmen: kom ihåg var musen var och hur vriden skärmen var.
+  function onShadeDown(e) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    turn.current = { startAngle: angleToPointer(e), startTilt: tilt };
+    setTurning(true);
+  }
+ 
+  // 2. Man drar: skärmen vrids lika mycket som musen har vridits runt leden.
+  function onShadeMove(e) {
+    if (!turn.current) return; // ingen vridning pågår → gör inget
+    let delta = angleToPointer(e) - turn.current.startAngle;
+    // atan2 hoppar mellan +180 och -180 grader. Blir skillnaden större
+    // än ett halvt varv räknar vi åt andra hållet i stället.
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    onTilt(clamp(turn.current.startTilt + delta, -MAX_TILT, MAX_TILT));
+  }
+ 
+  // 3. Man släpper: vridningen är klar (skärmen stannar där den är).
+  function onShadeUp() {
+    turn.current = null;
+    setTurning(false);
+  }
+ 
+  // Snöret hänger i skärmen, så det ska följa med när skärmen vrids.
+  // Vi räknar ut var snörets övre ände (186, 120) hamnar efter vridningen.
+  // Snöret hänger ändå rakt ner (tyngdkraften!) – det flyttas bara.
+  const top = rotatePoint(186, 120, PIVOT_X, PIVOT_Y, tilt);
+  const dx = top.x - 186; // hur långt snöret flyttas i sidled
+  const dy = top.y - 120; // hur långt snöret flyttas i höjdled
  
   // ---- Pointer events (fungerar för mus, touch och penna) ------------
  
@@ -120,24 +195,35 @@ export default function Lamp({ on, onToggle, bulbRef }) { // 🟢 NYTT: bulbRef
       <circle cx="128" cy="370" r="14" fill="url(#gold)" />
       <circle cx="128" cy="370" r="5" fill="#4a3410" />
  
-      {/* 4. Skärm + glödlampa, lutade 8° som en grupp runt punkten (175,110) */}
-      <g transform="rotate(-8 175 110)">
-        {/* Själva skärmen (C = kurva, Z = stäng formen) */}
-        <path d="M118 112 C112 40 170 10 205 30 C240 50 252 100 250 118 Z" fill="url(#shade)" />
-        {/* Mässingskant runt öppningen */}
-        <ellipse cx="184" cy="116" rx="68" ry="20" fill="#c9952f" />
-        {/* Insidan som lyser grönt när lampan är tänd */}
-        <ellipse cx="184" cy="114" rx="64" ry="17" fill="url(#inner)" />
-        {/* Glödlampan: ljus + glow när tänd, grå när släckt */}
-        <circle
-          ref={bulbRef} // 🟢 NYTT: App kan nu mäta glödlampan
-          cx="184" cy="108" r="14"
-          fill={on ? '#e9fff0' : '#4b524e'}
-          style={{
-            filter: on ? 'drop-shadow(0 0 10px #5cff98)' : 'none',
-            transition: 'fill .3s',
-          }}
-        />
+      {/* 4. Skärm + glödlampa. Den yttre gruppen vrids runt leden när man
+          drar i skärmen (tilt). Den inre gruppen lutar skärmen 8° från början.
+          Pekaren: "grab" = öppen hand, "grabbing" = knuten hand medan man vrider. */}
+      <g
+        transform={`rotate(${tilt} ${PIVOT_X} ${PIVOT_Y})`}
+        onPointerDown={onShadeDown}
+        onPointerMove={onShadeMove}
+        onPointerUp={onShadeUp}
+        onPointerCancel={onShadeUp}
+        style={{ cursor: turning ? 'grabbing' : 'grab', touchAction: 'none' }}
+      >
+        <g transform="rotate(-8 175 110)">
+          {/* Själva skärmen (C = kurva, Z = stäng formen) */}
+          <path d="M118 112 C112 40 170 10 205 30 C240 50 252 100 250 118 Z" fill="url(#shade)" />
+          {/* Mässingskant runt öppningen */}
+          <ellipse cx="184" cy="116" rx="68" ry="20" fill="#c9952f" />
+          {/* Insidan som lyser grönt när lampan är tänd */}
+          <ellipse cx="184" cy="114" rx="64" ry="17" fill="url(#inner)" />
+          {/* Glödlampan: ljus + glow när tänd, grå när släckt */}
+          <circle
+            ref={bulbRef} // App kan mäta glödlampan
+            cx="184" cy="108" r="14"
+            fill={on ? '#e9fff0' : '#4b524e'}
+            style={{
+              filter: on ? 'drop-shadow(0 0 10px #5cff98)' : 'none',
+              transition: 'fill .3s',
+            }}
+          />
+        </g>
       </g>
  
       {/* 5. Snöret – dragbart. Hela gruppen tar emot pointer events. */}
@@ -148,18 +234,23 @@ export default function Lamp({ on, onToggle, bulbRef }) { // 🟢 NYTT: bulbRef
         onPointerCancel={onPointerUp} // t.ex. om webbläsaren avbryter touchen
         style={{ cursor: 'grab', touchAction: 'none' }} // touchAction: mobilen ska inte scrolla
       >
-        {/* Snöret: nedre änden följer med när man drar (REST + pull) */}
-        <line x1="186" y1="120" x2="186" y2={REST + pull} stroke="#e9f6c9" strokeWidth="2" />
-        {/* Grön ring runt knoppen: stark när tänd, svag när släckt */}
-        <circle cx="186" cy={222 + pull} r="22" fill="#22e06b" opacity={on ? 0.85 : 0.12} />
-        {/* Mässingsknoppen, flyttas ner lika långt som snöret dras */}
-        <path
-          d="M180 214 Q186 206 192 214 L194 230 Q186 236 178 230 Z"
-          fill="url(#gold)"
-          transform={`translate(0 ${pull})`}
-        />
-        {/* Osynlig yta som gör snöret lättare att träffa med musen/fingret */}
-        <rect x="160" y="120" width="52" height="125" fill="transparent" />
+        {/* Hela snöret flyttas med skärmen (dx, dy). Det ritas fortfarande
+            som om det satt på (186, 120) – translate flyttar allt på en gång. */}
+        <g transform={`translate(${dx} ${dy})`}>
+          {/* Snöret: nedre änden följer med när man drar (REST + pull) */}
+          <line x1="186" y1="120" x2="186" y2={REST + pull} stroke="#e9f6c9" strokeWidth="2" />
+          {/* Grön ring runt knoppen: stark när tänd, svag när släckt */}
+          <circle cx="186" cy={222 + pull} r="22" fill="#22e06b" opacity={on ? 0.85 : 0.12} />
+          {/* Mässingsknoppen, flyttas ner lika långt som snöret dras */}
+          <path
+            d="M180 214 Q186 206 192 214 L194 230 Q186 236 178 230 Z"
+            fill="url(#gold)"
+            transform={`translate(0 ${pull})`}
+          />
+          {/* Osynlig yta som gör snöret lättare att träffa med musen/fingret.
+              Börjar en bit under skärmen, så att man kan ta tag i skärmen. */}
+          <rect x="160" y="140" width="52" height="105" fill="transparent" />
+        </g>
       </g>
     </svg>
   );

@@ -6,19 +6,22 @@
 //   - spelar ljud när lampan växlar
 //   - skickar "on" vidare till Lamp och till CSS:en via --on
 //   - placerar ljuskäglan från glödlampan mot kortet (eller texten)
-//   - 🟢 NYTT (steg 11): håller koll på vilken FAS sidan är i:
+//   - äger "tilt" (hur vriden lampskärmen är), så att käglan kan följa med
+//   - håller koll på vilken FAS sidan är i:
 //       'login' → bara inloggningskortet
-//       'lamp'  → lampan i mitten + motivationstext
+//       'morph' → nano-övergången (kort → bock → lampa)
+//       'lamp'  → lampan i mitten + motivationstext + logga ut-knapp
 // =====================================================================
  
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import Lamp from './Lampa.jsx';
 import AuthCard from './AuthCard.jsx';
-import Motivation from './Motivation.jsx'; // 🟢 NYTT (steg 11): texten under lampan
+import Motivation from './Motivation.jsx'; // texten under lampan
+import Nano from './Nano.jsx';                 // nano-bitarna
+import { cardPoints } from './nanoPoints.js';  // mäter kortet
 import { useSound } from './useSound.js';
 import './App.css';
-
-// 🟢 NYTT (steg 11) ↓↓↓ ----------------------------------------------
+ 
 // Motivationsfraser. En av dem slumpas fram när man loggar in.
 // Ligger UTANFÖR komponenten eftersom listan aldrig ändras.
 const PEPP = [
@@ -28,7 +31,7 @@ const PEPP = [
   'Små steg blir stora appar.',
   'Dags att bygga något grymt!',
 ];
-
+ 
 // Bygger hälsningen, t.ex. "God morgon Mone! Koda hårt idag!"
 // new Date().getHours() = klockans timme just nu (0–23).
 function greeting(name) {
@@ -39,20 +42,23 @@ function greeting(name) {
   const pepp = PEPP[Math.floor(Math.random() * PEPP.length)];
   return `${hello} ${name}! ${pepp}`;
 }
-// 🟢 NYTT (steg 11) ↑↑↑ ----------------------------------------------
  
 export default function App() {
   const [on, setOn] = useState(false);
   const playSwitch = useSound();
-
-  // 🟢 NYTT (steg 11) ↓↓↓ --------------------------------------------
+ 
   // Vilken "sida" som visas: 'login' (kortet) eller 'lamp' (lampan + texten)
+  // 'morph' = mitt i nano-övergången
   const [phase, setPhase] = useState('login');
+  // Kortets bitar (position + färg), mätta vid inloggning.
+  // Nano behöver dem för att veta var bitarna ska börja.
+  const [card, setCard] = useState(null);
   // Motivationstexten (bestäms när man loggar in)
   const [text, setText] = useState('');
   // Ref till texten, så att ljuskäglan kan peka på den
   const textRef = useRef(null);
-  // 🟢 NYTT (steg 11) ↑↑↑ --------------------------------------------
+  // Ref till rutan runt lampan – Nano mäter lampan där
+  const lampRef = useRef(null);
  
   // Refs till tre DOM-element som vi behöver mäta:
   const sceneRef = useRef(null); // hela scenen (koordinatsystemet)
@@ -62,24 +68,29 @@ export default function App() {
   // Var ljuskäglan ska sitta (x, y i pixlar) och åt vilket håll den pekar (grader).
   const [beam, setBeam] = useState({ x: 0, y: 0, angle: 90 });
  
+  // Hur många grader lampskärmen är vriden (-30 till 30). Lamp ändrar den
+  // via onTilt när man drar i skärmen, och käglan nedan vrids lika mycket.
+  const [tilt, setTilt] = useState(0);
+ 
   // useLayoutEffect körs EFTER att React ritat ut elementen men INNAN
   // webbläsaren visar dem → vi kan mäta och placera käglan utan "hopp".
-  // 🟢 ÄNDRAT (steg 11): [phase] i slutet betyder: kör igen varje gång fasen
-  // byts – då finns andra element på sidan som måste mätas.
+  // [phase, tilt] i slutet betyder: kör igen varje gång fasen byts
+  // (då finns andra element att mäta) eller skärmen vrids (då flyttas
+  // glödlampan och käglan ska peka åt ett nytt håll).
   useLayoutEffect(() => {
     function place() {
-      // 🟢 NYTT (steg 11): vart ska käglan peka? På lampsidan mot texten,
+      // Vart ska käglan peka? På lampsidan mot texten,
       // annars mot kortet.
       const target = phase === 'lamp' ? textRef.current : cardRef.current;
-
-      // 🟢 NYTT (steg 11): på inloggningssidan finns ingen glödlampa.
+ 
+      // På inloggningssidan finns ingen glödlampa.
       // Saknas lampan eller målet → avbryt, det finns inget att mäta.
       if (!bulbRef.current || !target) return;
-
+ 
       // getBoundingClientRect() = elementets position och storlek på skärmen
       const s = sceneRef.current.getBoundingClientRect();
       const b = bulbRef.current.getBoundingClientRect();
-      const c = target.getBoundingClientRect(); // 🟢 ÄNDRAT (steg 11): target
+      const c = target.getBoundingClientRect(); // target
  
       // Mittpunkten på glödlampan
       const bx = b.left + b.width / 2;
@@ -92,7 +103,12 @@ export default function App() {
       // Math.atan2 ger vinkeln till en punkt (i radianer).
       // atan2(dx, -dy) ger 0 = rakt upp, medsols – samma som CSS conic-gradient.
       // * 180 / Math.PI gör om radianer till grader.
-      const angle = (Math.atan2(dx, -dy) * 180) / Math.PI;
+      const toTarget = (Math.atan2(dx, -dy) * 180) / Math.PI;
+ 
+      // På lampsidan vrids käglan lika mycket som skärmen (tilt = 0 → mot
+      // texten). Både SVG:ns rotate och conic-gradient räknar grader medurs,
+      // så vi kan bara lägga ihop dem. På inloggningssidan: rakt mot kortet.
+      const angle = phase === 'lamp' ? toTarget + tilt : toTarget;
  
       // Spara position relativt scenen (inte hela fönstret)
       setBeam({ x: bx - s.left, y: by - s.top, angle });
@@ -106,26 +122,49 @@ export default function App() {
     // "Cleanup": React kör den här funktionen när App tas bort,
     // så att vi inte lämnar en observer igång i onödan.
     return () => ro.disconnect();
-  }, [phase]); // 🟢 ÄNDRAT (steg 11): var [] förut
+  }, [phase, tilt]); // kör igen när fasen byts eller skärmen vrids
  
   function toggle() {
     playSwitch(!on);
     setOn(!on);
   }
-
+ 
   // Körs när AuthCard säger att inloggningen är godkänd.
-  // ❌ TA BORT (steg 11): console.log('Inloggad som', name);
   function handleSuccess(name) {
-    setText(greeting(name)); // 🟢 NYTT (steg 11): bestäm hälsningen
-    setPhase('lamp');        // 🟢 NYTT (steg 11): byt till lampsidan!
+    // Mät kortet NU, medan det fortfarande finns på sidan.
+    // (När phase ändras tas kortet bort – då finns inget kvar att mäta.)
+    setCard(cardPoints(cardRef.current));
+    setText(greeting(name)); // bestäm hälsningen
+    setPhase('morph');       // starta nano-övergången
+  }
+ 
+  // Nano anropar denna när lampan är färdigbyggd → byt till lampsidan.
+  // useCallback ger SAMMA funktion vid varje rendering. Utan den skulle
+  // Nano tro att onDone har ändrats (ny funktion varje gång App ritas om)
+  // och starta om hela animationen från början.
+  const handleDone = useCallback(() => setPhase('lamp'), []);
+ 
+  // Nano anropar denna när canvasen har tonat ut → ta bort Nano.
+  // card = null gör att villkoret {card && <Nano />} blir falskt.
+  const handleFinished = useCallback(() => setCard(null), []);
+ 
+  // Körs när man klickar på "Log out".
+  // Vi släcker lampan och går tillbaka till inloggningssidan.
+  // Lampan och texten försvinner av sig själva, eftersom de bara
+  // ritas när phase inte är 'login' (villkorlig rendering).
+  function handleLogout() {
+    setOn(false);      // släck, så att nästa inloggning börjar mörkt
+    setCard(null);     // säkerställ att ingen gammal Nano ligger kvar
+    setTilt(0);        // skärmen tillbaka till utgångsläget
+    setPhase('login'); // tillbaka till kortet
   }
  
   // Käglan är 68° bred, så vi börjar 34° före mittvinkeln
   const start = beam.angle - 34;
  
   return (
-    // 🟢 ÄNDRAT (steg 11): className beror på fasen. På lampsidan får main
-    // även klassen "lamp-mode", som CSS:en använder för att centrera lampan.
+    // className beror på fasen. Efter inloggningen får main även klassen
+    // "lamp-mode", som CSS:en använder för att centrera lampan.
     <main
       ref={sceneRef}
       className={phase === 'login' ? 'scene' : 'scene lamp-mode'}
@@ -146,18 +185,48 @@ export default function App() {
         }}
       />
  
-      {/* 🟢 ÄNDRAT (steg 11): villkorlig rendering med &&.
+      {/* Villkorlig rendering med &&.
           Om vänstersidan är false ritas ingenting – så kortet syns
           BARA på inloggningssidan, och lampan BARA på lampsidan. */}
       {phase === 'login' && <AuthCard ref={cardRef} onSuccess={handleSuccess} />}
-
-      {phase === 'lamp' && (
-        // <>...</> = "fragment": grupperar två element utan extra <div>
+ 
+      {/* Lampan och texten finns både under 'morph' och 'lamp'.
+          Under 'morph' är de osynliga, men Nano kan mäta lampan och
+          bygga den av bitar på rätt plats. */}
+      {phase !== 'login' && (
         <>
-          <Lamp on={on} onToggle={toggle} bulbRef={bulbRef} />
-          {/* 🟢 NYTT (steg 11): texten under lampan */}
+          {/* En ruta runt lampan. Klassen "ready" läggs till
+              först när phase är 'lamp' – innan dess är lampan osynlig (CSS). */}
+          <div ref={lampRef} className={phase === 'lamp' ? 'lamp-box ready' : 'lamp-box'}>
+            <Lamp on={on} onToggle={toggle} bulbRef={bulbRef} tilt={tilt} onTilt={setTilt} />
+          </div>
+          {/* Texten under lampan */}
           <Motivation ref={textRef} on={on} text={text} />
         </>
+      )}
+ 
+      {/* Logga ut-knappen uppe till höger.
+          type="button" = en vanlig knapp (inte ett formulär som skickas).
+          Ikonen är en "power"-symbol ritad med SVG (cirkel + streck).
+          Knappen har ett eget villkor, så att den bara syns när
+          lampan är klar – inte under övergången. */}
+      {phase === 'lamp' && (
+        <button type="button" className="logout" onClick={handleLogout}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v8" />
+            <path d="M6.3 7a8 8 0 1 0 11.4 0" />
+          </svg>
+          Log out
+        </button>
+      )}
+ 
+      {/* Nano-canvasen visas så länge det finns kortbitar (card).
+          Den ligger kvar en kort stund efter 'morph' för att tona ut mjukt.
+          card = var bitarna börjar, onDone = lampan är klar,
+          onFinished = canvasen har tonat ut och kan tas bort.
+          lampRef – så att Nano vet var lampan ska byggas */}
+      {card && (
+        <Nano card={card} lampRef={lampRef} onDone={handleDone} onFinished={handleFinished} />
       )}
     </main>
   );
