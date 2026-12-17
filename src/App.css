@@ -396,3 +396,20 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 
 /* Den riktiga lampan tonar in när den får klassen "ready" */
 .lamp-box { transition: opacity .7s; }
+
+
+ 
+/* =====================================================================
+   Steg 16 – klistra in LÄNGST NER i App.css
+   ===================================================================== */
+ 
+/* ---- 3D-figuren under texten ----
+   justify-self: center = mitt i scenens kolumn.
+   drop-shadow ger prickarna ett mjukt grönt sken. */
+   .figur {
+    justify-self: center;
+    margin-top: 4px;
+    pointer-events: none; /* klick går rakt igenom */
+    filter: drop-shadow(0 0 6px rgba(60, 255, 130, .55));
+  }
+   

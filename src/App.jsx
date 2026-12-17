@@ -17,6 +17,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import Lamp from './Lampa.jsx';
 import AuthCard from './AuthCard.jsx';
 import Motivation from './Motivation.jsx'; // texten under lampan
+import Figur from './Figur.jsx';               // 3D-figuren under texten
 import Nano from './Nano.jsx';                 // nano-bitarna
 import { cardPoints } from './nanoPoints.js';  // mäter kortet
 import { useSound } from './useSound.js';
@@ -202,6 +203,8 @@ export default function App() {
           </div>
           {/* Texten under lampan */}
           <Motivation ref={textRef} on={on} text={text} />
+          {/* 3D-figuren som snurrar under texten (byggs när lampan tänds) */}
+          <Figur on={on} />
         </>
       )}
  
